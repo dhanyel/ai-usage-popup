@@ -2,10 +2,12 @@
 """GTK popup showing AI vendor usage (via ai-usagebar, and via API for Z.AI)."""
 import ctypes
 import ctypes.util
+import datetime
 import json
 import math
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -40,6 +42,7 @@ VENDORS = [
     ("deepseek", "DeepSeek"),
     ("kimi", "Kimi"),
     ("qwen", "Qwen"),
+    ("grok", "Grok"),
 ]
 AI = shutil.which("ai-usagebar") or str(Path.home() / ".local/bin/ai-usagebar")
 
@@ -72,6 +75,22 @@ ZAI_UNITS = {
     3: (3600, 'Session {n}h', 'Session 1h'),
     6: (604800, '{n} weeks', 'Weekly'),
 }
+
+# Grok (SuperGrok / X Premium) doesn't go through ai-usagebar either. The weekly limit that the
+# CLI's /usage panel shows comes from the CLI chat proxy, authenticated with the session token the
+# `grok` CLI keeps in ~/.grok/auth.json (device-auth login, done once by `grok login`). Endpoint and
+# headers captured on 2026-12-02 by pointing `grok agent --cli-chat-proxy-base-url` at a local
+# listener: plain `/v1/billing` answers too, but with the empty on-demand config, not the weekly one.
+GROK_URL = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits'
+GROK_AUTH = Path.home() / '.grok/auth.json'
+GROK_TIMEOUT = 15
+# The session token lives ~6 h. The popup NEVER refreshes it on its own: the refresh token may be
+# rotated, and spending it here would log the CLI out (the madog-social video generator uses it).
+# When it's expired, the popup asks `grok` itself to refresh it — an ACP handshake over stdio,
+# no model call — and reads the file again.
+GROK_REFRESH_TIMEOUT = 30
+GROK_PERIODS = {'USAGE_PERIOD_TYPE_WEEKLY': 'Weekly', 'USAGE_PERIOD_TYPE_MONTHLY': 'Monthly',
+                'USAGE_PERIOD_TYPE_DAILY': 'Daily'}
 
 # Usage ranges → color class (green → amber → orange → red)
 def klass_of(pct):
@@ -461,8 +480,9 @@ def pick_strip_meters(info):
     if not meters:
         return (None, None)
     window = meters[0]
+    # `m is not window`: a vendor whose ONLY meter is weekly (Grok) would otherwise print it twice
     weekly = next((m for m in meters
-                   if 'week' in (m.get('name') or '').lower()
+                   if m is not window and 'week' in (m.get('name') or '').lower()
                    and 'fable' not in (m.get('name') or '').lower()), None)
     if weekly is None and len(meters) > 1:
         if {meters[0].get('name'), meters[1].get('name')} == {'Balance', 'Per-key limit'}:
@@ -602,6 +622,137 @@ def run_zai():
             'class': klass_of(first['pct']), 'info': info}
 
 
+def grok_error(reason):
+    """Single error contract for Grok — same shape as zai_error; the fix names the one-time login."""
+    return {'text': 'unavailable', 'tooltip': reason, 'class': 'critical',
+            'reason': reason, 'fix': 'grok login'}
+
+
+def grok_token(now=None):
+    """(token, expired) from ~/.grok/auth.json; ('', False) when there's no login.
+
+    The file maps `<issuer>::<client>` to one entry per login; the CLI keeps a single one. An
+    unparseable `expires_at` counts as expired: the worst case is one refresh too many, never a
+    request sent with a token already known to be dead.
+    """
+    try:
+        data = json.loads(GROK_AUTH.read_text())
+    except (OSError, ValueError):
+        return '', False
+    entries = [e for e in data.values() if isinstance(e, dict)] if isinstance(data, dict) else []
+    entry = next((e for e in entries if isinstance(e.get('key'), str) and e['key']), None)
+    if entry is None:
+        return '', False
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        expires = datetime.datetime.fromisoformat(str(entry.get('expires_at')))
+        expired = expires <= now + datetime.timedelta(seconds=60)
+    except ValueError:
+        expired = True
+    return entry['key'], expired
+
+
+def grok_refresh():
+    """Has the `grok` CLI refresh its own session token, the way its TUI does on startup.
+
+    initialize + authenticate(cached_token) over `grok agent stdio`; the agent refreshes an expired
+    token and writes auth.json. Waits for the authenticate answer, then kills the agent. Returns
+    True when the agent answered — the caller re-reads the file either way.
+    """
+    grok = shutil.which('grok') or str(Path.home() / '.local/bin/grok')
+    try:
+        proc = subprocess.Popen([grok, 'agent', '--no-leader', 'stdio'], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return False
+    try:
+        for i, (method, params) in enumerate(
+                (('initialize', {'protocolVersion': 1, 'clientCapabilities': {}}),
+                 ('authenticate', {'methodId': 'cached_token'})), start=1):
+            proc.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method,
+                                         'params': params}) + '\n')
+            proc.stdin.flush()
+        deadline = time.monotonic() + GROK_REFRESH_TIMEOUT
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))
+            if not ready:
+                break
+            line = proc.stdout.readline()
+            if not line:
+                break
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get('id') == 2:
+                return 'error' not in msg
+        return False
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def grok_info(payload):
+    """Translate the Grok billing response into the format parse_tooltip() produces. Pure function."""
+    if not isinstance(payload, dict) or not isinstance(payload.get('config'), dict):
+        raise ValueError('response has no billing config')
+    config = payload['config']
+    pct = config.get('creditUsagePercent')
+    # a missing number must NOT become 0% green: that's the fake number the card can't show
+    if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+        raise ValueError('response has no usage percent')
+    period = config.get('currentPeriod') if isinstance(config.get('currentPeriod'), dict) else {}
+    try:
+        reset = fmt_delta(datetime.datetime.fromisoformat(str(period.get('end'))).timestamp() * 1000)
+    except ValueError:
+        reset = '—'     # same placeholder fmt_delta uses for a missing reset
+    # an unknown period type still shows, under its raw name, instead of vanishing
+    name = GROK_PERIODS.get(period.get('type'), str(period.get('type') or 'Usage'))
+    products = [p for p in config.get('productUsage') or [] if isinstance(p, dict)
+                and isinstance(p.get('usagePercent'), (int, float))]
+    extras = [' · '.join(f"{p.get('product', '?')} {fmt_pct(p['usagePercent'])}%" for p in products)] \
+        if products else []
+    return {'plan': '', 'meters': [{'name': name, 'pct': float(pct), 'trend': '', 'reset': reset}],
+            'extras': extras, 'updated': ''}
+
+
+def run_grok():
+    """Reads the SuperGrok weekly limit straight from the CLI chat proxy."""
+    token, expired = grok_token()
+    if not token:
+        return grok_error('not logged in')
+    if expired:
+        grok_refresh()
+        token, expired = grok_token()
+        if not token or expired:
+            return grok_error('session expired — grok could not refresh it')
+
+    req = urllib.request.Request(GROK_URL, headers={
+        'Authorization': f'Bearer {token}', 'x-xai-token-auth': 'xai-grok-cli'})
+    try:
+        with urllib.request.urlopen(req, timeout=GROK_TIMEOUT) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:          # subclass of URLError: comes first
+        return grok_error(f'HTTP {e.code}')
+    except TimeoutError:
+        return grok_error(f'timed out ({GROK_TIMEOUT}s)')
+    except urllib.error.URLError as e:
+        reason = getattr(e, 'reason', '')
+        if isinstance(reason, TimeoutError) or 'timed out' in str(reason).lower():
+            return grok_error(f'timed out ({GROK_TIMEOUT}s)')
+        return grok_error('network unavailable')
+    except OSError:
+        return grok_error('network unavailable')
+
+    try:
+        info = grok_info(json.loads(body))
+    except (ValueError, UnicodeDecodeError) as e:
+        return grok_error(str(e) if isinstance(e, ValueError) and str(e) else 'response is not JSON')
+
+    pct = info['meters'][0]['pct']
+    return {'text': f"{fmt_pct(pct)}%", 'tooltip': '', 'class': klass_of(pct), 'info': info}
+
+
 def vendor_entries():
     """(vendor_arg, card label) for every card, one per extra Anthropic account.
 
@@ -722,6 +873,11 @@ def run_vendor(spec: str):
             return run_qwen()
         except Exception as e:
             return qwen_error(f'unexpected failure: {type(e).__name__}')
+    if spec == 'grok':
+        try:
+            return run_grok()
+        except Exception as e:
+            return grok_error(f'unexpected failure: {type(e).__name__}')
     try:
         # `anthropic@<label>` selects a named account from [[anthropic.accounts]]; the plain
         # vendor keeps the default account and unchanged output.

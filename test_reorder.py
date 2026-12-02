@@ -33,20 +33,20 @@ class TestCardOrder(unittest.TestCase):
         self.window.move_card('kimi', 'anthropic')
         self.assertEqual(self.visible_order(),
                          ['kimi', 'anthropic', 'openai', 'zai', 'openrouter', 'deepseek',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_move_first_to_later_position_is_insertion_not_swap(self):
         self.window.move_card('anthropic', 'openrouter')
         self.assertEqual(self.visible_order(),
                          ['openai', 'zai', 'openrouter', 'anthropic', 'deepseek', 'kimi',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_refresh_keeps_order(self):
         self.window.move_card('zai', 'anthropic')
         self.window.render(self.results)
         self.assertEqual(self.visible_order(),
                          ['zai', 'anthropic', 'openai', 'openrouter', 'deepseek', 'kimi',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_drop_callback_moves_the_source_to_the_target_slot(self):
         grid = self.window.card_grid
@@ -57,7 +57,7 @@ class TestCardOrder(unittest.TestCase):
             self.window._drop_card(target, object(), 0, 0, 1)
         self.assertEqual(self.visible_order(),
                          ['kimi', 'anthropic', 'openai', 'zai', 'openrouter', 'deepseek',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_foreign_drop_does_not_change_order(self):
         target = self.window.card_grid.get_child_at(0, 0)
@@ -70,11 +70,11 @@ class TestCardOrder(unittest.TestCase):
         self.window.render([row for row in self.results if row[0] != 'openai'])
         self.window.move_card('kimi', 'anthropic')
         self.assertEqual(self.visible_order(),
-                         ['kimi', 'anthropic', 'zai', 'openrouter', 'deepseek', 'qwen'])
+                         ['kimi', 'anthropic', 'zai', 'openrouter', 'deepseek', 'qwen', 'grok'])
         self.window.render(self.results)
         self.assertEqual(self.visible_order(),
                          ['kimi', 'openai', 'anthropic', 'zai', 'openrouter', 'deepseek',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_new_account_added_on_refresh_can_be_reordered(self):
         self.window.render(self.results + [('anthropic@work', 'Claude work',
@@ -82,7 +82,7 @@ class TestCardOrder(unittest.TestCase):
         self.window.move_card('anthropic@work', 'anthropic')
         self.assertEqual(self.visible_order(),
                          ['anthropic@work', 'anthropic', 'openai', 'zai',
-                          'openrouter', 'deepseek', 'kimi', 'qwen'])
+                          'openrouter', 'deepseek', 'kimi', 'qwen', 'grok'])
 
     def reopen(self):
         self.window.destroy()
@@ -99,7 +99,7 @@ class TestCardOrder(unittest.TestCase):
         self.reopen()
         self.assertEqual(self.visible_order(),
                          ['anthropic@work', 'anthropic', 'openai', 'zai',
-                          'openrouter', 'deepseek', 'kimi', 'qwen'])
+                          'openrouter', 'deepseek', 'kimi', 'qwen', 'grok'])
         saved = self.config / 'ai-usage-popup' / 'card-order.json'
         self.assertEqual(json.loads(saved.read_text()), self.visible_order())
 
@@ -119,14 +119,14 @@ class TestCardOrder(unittest.TestCase):
         self.reopen()
         self.assertEqual(self.visible_order(),
                          ['kimi', 'openai', 'anthropic', 'zai', 'openrouter', 'deepseek',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_unwritable_config_does_not_prevent_reordering(self):
         (self.config / 'ai-usage-popup').write_text('not a directory')
         self.window.move_card('kimi', 'anthropic')
         self.assertEqual(self.visible_order(),
                          ['kimi', 'anthropic', 'openai', 'zai', 'openrouter', 'deepseek',
-                          'qwen'])
+                          'qwen', 'grok'])
 
     def test_same_or_unknown_card_does_not_change_order(self):
         self.window.move_card('openai', 'openai')

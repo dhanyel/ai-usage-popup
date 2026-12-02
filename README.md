@@ -1,6 +1,6 @@
 # AI Usage Popup
 
-A small GTK popup for Linux that shows, in one window, how much of each AI plan you have used: **Claude**, **Codex (OpenAI)**, **Z.AI**, **OpenRouter**, **DeepSeek**, **Kimi** and **Qwen**. Each card shows the usage of every window (session, weekly…) and how long until it resets.
+A small GTK popup for Linux that shows, in one window, how much of each AI plan you have used: **Claude**, **Codex (OpenAI)**, **Z.AI**, **OpenRouter**, **DeepSeek**, **Kimi**, **Qwen** and **Grok**. Each card shows the usage of every window (session, weekly…) and how long until it resets.
 
 ![AI Usage Popup](docs/screenshot.png)
 
@@ -10,7 +10,7 @@ like a taskbar while you work.
 
 ![AI Usage Popup toolbar](docs/toolbar.png)
 
-It reads most vendors through [ai-usagebar](https://github.com/akitaonrails/ai-usagebar), the Waybar widget by Fabio Akita, so it works with the same configuration. Two exceptions read their sources directly: Z.AI calls its quota API (ai-usagebar does not map the credit limits that Lite plans report), and Qwen shells out to Bailian's `bl usage token-plan`.
+It reads most vendors through [ai-usagebar](https://github.com/akitaonrails/ai-usagebar), the Waybar widget by Fabio Akita, so it works with the same configuration. Three exceptions read their sources directly: Z.AI calls its quota API (ai-usagebar does not map the credit limits that Lite plans report), Qwen shells out to Bailian's `bl usage token-plan`, and Grok reads the SuperGrok weekly limit with the `grok` CLI's own login.
 
 ## Features
 
@@ -88,6 +88,18 @@ bl auth login --console
 
 Until that login, the Qwen card sits under **Not configured** with `bl auth login --console` as the
 fix.
+
+For **Grok** (SuperGrok / X Premium), install the [Grok CLI](https://x.ai/cli) and log in once:
+
+```bash
+grok login
+```
+
+The card shows the same weekly limit as `/usage` inside `grok`, with the split per product (API,
+GrokBot). It reads the session token the CLI keeps in `~/.grok/auth.json` and never refreshes it
+itself: when the token is expired, it asks `grok` to refresh it (an ACP handshake over
+`grok agent stdio`, no model call), so the CLI login is never spent behind its back. Without a
+login, the card sits under **Not configured** with `grok login` as the fix.
 
 ## Development
 

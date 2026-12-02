@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 — 2026-12-02
+
+- A **Grok** card: the SuperGrok weekly limit (the number `/usage` shows inside the `grok` CLI),
+  with the time to reset and the split per product (API, GrokBot). Read from the CLI chat proxy
+  with the session token of the `grok` login; an expired token is refreshed by the CLI itself, so
+  the popup never spends the refresh token. Without a login the card says `grok login`.
+- Toolbar: a vendor whose only meter is weekly shows it once, not as both lines of its block.
+
 ## 0.9.0 — 2026-10-22
 
 - A **toolbar** presentation: the usage as a thin, undecorated, always-on-top bar pinned to the
