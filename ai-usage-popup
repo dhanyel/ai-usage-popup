@@ -887,6 +887,10 @@ def run_vendor(spec: str):
             args += ['--account', account]
         out = subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=20)
         data = json.loads(out)
+        if vendor == 'anthropic':
+            expired = claude_login_expired(data, account)
+            if expired:
+                return expired
         result = {
             'text': strip_markup(str(data.get('text', ''))),
             'tooltip': str(data.get('tooltip', '')),
@@ -912,6 +916,42 @@ def run_vendor(spec: str):
         return result
     except Exception as e:
         return {'text': 'unavailable', 'tooltip': str(e), 'class': 'critical'}
+
+
+# ai-usagebar serves the last cached numbers when it cannot refresh, and says so with " ⏸" in
+# `text` plus the error in the tooltip. A Claude login that can no longer be refreshed (seen on
+# 15/12/2026 with a second account) then shows old numbers as current, every reset reading "now".
+# Both wordings: the installed build's token-endpoint error and upstream's AUTH_FAILURE_MESSAGE.
+LOGIN_EXPIRED = re.compile(r'refresh token expired|authentication rejected', re.I)
+
+
+def claude_login_fix(account):
+    """The command that logs this Claude account in again: its own CLAUDE_CONFIG_DIR, if it has one."""
+    if not account:
+        return 'claude → /login'
+    try:
+        with USAGEBAR_CONFIG.open('rb') as fh:
+            section = tomllib.load(fh).get('anthropic')
+        accounts = section.get('accounts') if isinstance(section, dict) else None
+    except (OSError, tomllib.TOMLDecodeError):
+        accounts = None
+    for acc in accounts or []:
+        creds = acc.get('credentials_path') if isinstance(acc, dict) else None
+        if acc.get('label') == account and isinstance(creds, str) and creds:
+            folder = str(Path(creds).expanduser().parent)
+            home = str(Path.home())
+            folder = '~' + folder[len(home):] if folder.startswith(home + '/') else folder
+            return f'CLAUDE_CONFIG_DIR={folder} claude → /login'
+    return f'claude → /login (account {account})'
+
+
+def claude_login_expired(data, account):
+    """The error contract (reason + fix) when the card would show stale numbers from an expired login."""
+    if '⏸' not in (data.get('text') or '') or not LOGIN_EXPIRED.search(strip_markup(data.get('tooltip') or '')):
+        return None
+    reason = 'login expired — the numbers would be stale'
+    return {'text': 'unavailable', 'tooltip': reason, 'class': 'critical',
+            'reason': reason, 'fix': claude_login_fix(account)}
 
 
 def is_bad(data):

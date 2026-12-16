@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A Claude card whose login can no longer be refreshed now says **login expired** with the command
+  that fixes it (`claude → /login`, or `CLAUDE_CONFIG_DIR=<folder> claude → /login` for an extra
+  account), instead of showing ai-usagebar's cached numbers as current with every reset reading
+  "now". Recognized when ai-usagebar marks the data stale (` ⏸`) **and** reports an authentication
+  error; stale data from a network failure still shows the numbers.
+
 ## 1.0.0 — 2026-12-02
 
 - A **Grok** card: the SuperGrok weekly limit (the number `/usage` shows inside the `grok` CLI),
