@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — 2026-12-16
 
 - A Claude card whose login can no longer be refreshed now says **login expired** with the command
   that fixes it (`claude → /login`, or `CLAUDE_CONFIG_DIR=<folder> claude → /login` for an extra
